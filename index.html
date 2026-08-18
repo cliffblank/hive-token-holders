@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hive-Engine Token Holders Query</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 800px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      background-color: #f9f9f9;
+      color: #333;
+    }
+    .card {
+      background: white;
+      padding: 1.5rem;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    .form-group {
+      margin-bottom: 1rem;
+    }
+    label {
+      display: block;
+      margin-bottom: 0.5rem;
+      font-weight: bold;
+    }
+    input {
+      width: 100%;
+      padding: 0.5rem;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      box-sizing: border-box;
+      font-size: 1rem;
+    }
+    button {
+      background-color: #e31337; /* Hive Red */
+      color: white;
+      border: none;
+      padding: 0.6rem 1.2rem;
+      border-radius: 4px;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    button:hover {
+      background-color: #c0102e;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 1.5rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.75rem;
+      border-bottom: 1px solid #ddd;
+    }
+    th {
+      background-color: #f2f2f2;
+    }
+    .status {
+      margin-top: 1rem;
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <h2>Hive-Engine Token Holder Explorer</h2>
+    
+    <div class="form-group">
+      <label for="tokenSymbol">Token Symbol:</label>
+      <input type="text" id="tokenSymbol" placeholder="e.g. WORKER, LEO, BEE" value="WORKER" />
+    </div>
+
+    <button onclick="fetchHolders()">Query Holders</button>
+
+    <div id="status" class="status"></div>
+
+    <table id="resultsTable" style="display:none;">
+      <thead>
+        <tr>
+          <th>Account</th>
+          <th>Liquid Balance</th>
+          <th>Staked Balance</th>
+          <th>Total Balance</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const NODE_URL = "https://api.hive-engine.com/rpc/contracts";
+
+    async function fetchHolders() {
+      const symbol = document.getElementById("tokenSymbol").value.trim().toUpperCase();
+      const statusEl = document.getElementById("status");
+      const tableEl = document.getElementById("resultsTable");
+      const tableBody = document.getElementById("tableBody");
+
+      if (!symbol) {
+        statusEl.innerText = "Please enter a token symbol.";
+        return;
+      }
+
+      statusEl.innerText = `Fetching holders for ${symbol}...`;
+      tableEl.style.display = "none";
+      tableBody.innerHTML = "";
+
+      let allBalances = [];
+      let offset = 0;
+      const limit = 1000;
+      let hasMore = true;
+
+      try {
+        // Query Hive-Engine contract engine with pagination (1000 records per batch)
+        while (hasMore) {
+          const response = await fetch(NODE_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "find",
+              params: {
+                contract: "tokens",
+                table: "balances",
+                query: { symbol: symbol },
+                limit: limit,
+                offset: offset,
+                indexes: [{ index: "balance", descending: true }]
+              }
+            })
+          });
+
+          const data = await response.json();
+
+          if (data.error) {
+            throw new Error(data.error.message);
+          }
+
+          const records = data.result;
+          allBalances = allBalances.concat(records);
+
+          if (records.length < limit) {
+            hasMore = false;
+          } else {
+            offset += limit;
+          }
+        }
+
+        if (allBalances.length === 0) {
+          statusEl.innerText = `No holders found for token symbol "${symbol}".`;
+          return;
+        }
+
+        // Sort results by combined total balance descending
+        allBalances.sort((a, b) => {
+          const totalA = parseFloat(a.balance || 0) + parseFloat(a.stake || 0);
+          const totalB = parseFloat(b.balance || 0) + parseFloat(b.stake || 0);
+          return totalB - totalA;
+        });
+
+        // Render data rows
+        allBalances.forEach(record => {
+          const liquid = parseFloat(record.balance || 0);
+          const stake = parseFloat(record.stake || 0);
+          const total = liquid + stake;
+
+          const row = document.createElement("tr");
+          row.innerHTML = `
+            <td><strong>@${record.account}</strong></td>
+            <td>${liquid.toLocaleString()}</td>
+            <td>${stake.toLocaleString()}</td>
+            <td><strong>${total.toLocaleString()}</strong></td>
+          `;
+          tableBody.appendChild(row);
+        });
+
+        statusEl.innerText = `Found ${allBalances.length} total holder account(s) for ${symbol}.`;
+        tableEl.style.display = "table";
+
+      } catch (err) {
+        console.error(err);
+        statusEl.innerText = `Error querying blockchain: ${err.message}`;
+      }
+    }
+  </script>
+</body>
+</html>
